@@ -95,9 +95,11 @@ macshot/textgrab.py
       └── pbcopy                        clipboard
 ```
 
-The temporary image is deleted immediately after recognition. Capture follows
-the native defaults: shutter sound on (`-x` is not passed), no cursor (`-C` is
-not passed), and window shadows kept (`-o` is not passed).
+The image is written to `~/Library/Application Support/MacShot/cache/` and
+deleted immediately after recognition (`screencapture` can refuse system temp
+paths). Capture follows the native defaults: shutter sound on (`-x` is not
+passed), no cursor (`-C` is not passed), and window shadows kept (`-o` is not
+passed).
 
 ## Permissions
 

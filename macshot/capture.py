@@ -35,9 +35,15 @@ _TCC_MARKERS = (
     "not authorized",
     "screen recording",
     "permission",
-    "could not create image",
+    "declined",
+    "denied",
 )
-_FAILURE_MARKERS = _TCC_MARKERS + ("cannot write", "failed", "error")
+_FAILURE_MARKERS = _TCC_MARKERS + (
+    "could not create image",
+    "cannot write",
+    "failed",
+    "error",
+)
 
 
 class CaptureError(RuntimeError):

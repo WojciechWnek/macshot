@@ -63,8 +63,8 @@ Do not change these without an explicit request:
 Flow:
 
 ```
-hotkey launch → (GUI hides) → screencapture -i <temp png>
-       → Vision OCR → pbcopy → temp png deleted
+hotkey launch → (GUI hides) → screencapture -i <cache png>
+       → Vision OCR → pbcopy → cache png deleted
        → Esc: no clipboard change
        → error: log (silent path) or message box (GUI path)
 ```
@@ -76,14 +76,18 @@ hotkey launch → (GUI hides) → screencapture -i <temp png>
 - Do not pass `-x` — the keyboard shortcut plays the shutter sound.
 - Do not pass `-C` — the keyboard shortcut does not include the cursor.
 - Do not pass `-o` — window captures keep their shadow by default.
-- A non-dot-prefixed file argument is required; the caller supplies a temp
-  `.png` path.
+- A non-dot-prefixed file argument is required; the caller supplies a `.png`
+  path in `~/Library/Application Support/MacShot/cache/` (screencapture can
+  refuse system temp paths), deleted right after recognition.
 - **Exit codes are not reliable.** Verify that the output file exists and has a
   non-zero size.
 - Cancelling leaves no file. Remove a zero-byte file if one appears, then raise
   `CaptureCancelled`.
 - If stderr mentions permissions/screen recording, raise `CaptureError` with the
-  System Settings hint.
+  System Settings hint. Only treat `not authorized`, `screen recording`,
+  `permission`, `declined`, `denied` as TCC. `could not create image` and
+  `cannot write` are ordinary write failures — keep the raw stderr visible
+  instead of blaming Screen Recording.
 - Two interactive captures cannot run simultaneously; the GUI's `busy` flag and
   the headless `flock` prevent that.
 

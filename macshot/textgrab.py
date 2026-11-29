@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import os
 import subprocess
-import tempfile
 from pathlib import Path
 
 from .capture import capture_region_to
@@ -23,6 +22,11 @@ OCR_ENV = "MACSHOT_OCR"
 DEFAULT_OCR_PATH = (
     Path.home() / "Library" / "Application Support" / "MacShot" / "bin" / "MacShotOCR"
 )
+
+#: Scratch folder for the selection.  ``screencapture`` refuses some system
+#: temp paths, so keep the image in a normal user folder and delete it after
+#: recognition.
+CACHE_DIR = Path.home() / "Library" / "Application Support" / "MacShot" / "cache"
 
 
 class TextGrabError(RuntimeError):
@@ -80,6 +84,14 @@ def copy_to_clipboard(text: str) -> None:
         raise TextGrabError(f"Could not copy to the clipboard: {exc}") from exc
 
 
+def _selection_path() -> Path:
+    """Scratch PNG path inside the cache folder, clearing earlier leftovers."""
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    for stale in CACHE_DIR.glob("selection-*.png"):
+        stale.unlink(missing_ok=True)
+    return CACHE_DIR / f"selection-{os.getpid()}.png"
+
+
 def grab_text() -> str:
     """Run the selection, recognize the text and copy it to the clipboard.
 
@@ -87,10 +99,12 @@ def grab_text() -> str:
     leaves the clipboard untouched.  Raises ``CaptureCancelled`` when the user
     presses Esc, and :class:`TextGrabError` when recognition cannot run.
     """
-    with tempfile.TemporaryDirectory(prefix="macshot-") as folder:
-        image = Path(folder) / "selection.png"
+    image = _selection_path()
+    try:
         capture_region_to(image)
         text = recognize_text(image)
+    finally:
+        image.unlink(missing_ok=True)
 
     if text:
         copy_to_clipboard(text)
