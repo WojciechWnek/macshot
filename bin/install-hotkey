@@ -1,11 +1,17 @@
 #!/bin/sh
 # Install the global text-grab shortcut (Control+Shift+4).
+#
+# The listener is installed as a tiny app bundle (~/Applications/MacShot.app)
+# rather than a bare binary: macOS only stores a Screen Recording grant for a
+# real app with a bundle identifier. A bare ad-hoc executable is denied without
+# ever prompting (tccd: authValue=0, authReason=5).
 set -eu
 
 PROJECT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 APP_SUPPORT="$HOME/Library/Application Support/MacShot"
 BIN_DIR="$APP_SUPPORT/bin"
-LISTENER="$BIN_DIR/MacShotHotkey"
+APP="$HOME/Applications/MacShot.app"
+LISTENER="$APP/Contents/MacOS/MacShotHotkey"
 OCR="$BIN_DIR/MacShotOCR"
 PLIST="$HOME/Library/LaunchAgents/com.macshot.hotkey.plist"
 LABEL="com.macshot.hotkey"
@@ -39,12 +45,55 @@ if [ -z "$SWIFTC" ]; then
     exit 1
 fi
 
-mkdir -p "$BIN_DIR" "$HOME/Library/LaunchAgents"
+mkdir -p "$BIN_DIR" "$APP/Contents/MacOS" "$HOME/Library/LaunchAgents"
 chmod +x "$PROJECT_DIR/bin/macshot" "$PROJECT_DIR/bin/macshot-copy-text" "$COMMAND"
 
-echo "Compiling the hotkey listener and the text recognition helper..."
-"$SWIFTC" -O "$PROJECT_DIR/tools/MacShotHotkey.swift" -o "$LISTENER"
-"$SWIFTC" -O "$PROJECT_DIR/tools/MacShotOCR.swift" -o "$OCR"
+# A bare copy from an older install would keep its own (unusable) TCC entry.
+rm -f "$BIN_DIR/MacShotHotkey"
+
+echo "Preparing the app bundle..."
+BUILT=0
+if [ ! -f "$LISTENER" ] || [ "$PROJECT_DIR/tools/MacShotHotkey.swift" -nt "$LISTENER" ]; then
+    echo "  compiling the hotkey listener..."
+    "$SWIFTC" -O "$PROJECT_DIR/tools/MacShotHotkey.swift" -o "$LISTENER"
+    BUILT=1
+fi
+if [ ! -f "$OCR" ] || [ "$PROJECT_DIR/tools/MacShotOCR.swift" -nt "$OCR" ]; then
+    echo "  compiling the text recognition helper..."
+    "$SWIFTC" -O "$PROJECT_DIR/tools/MacShotOCR.swift" -o "$OCR"
+fi
+
+"$PYTHON" - "$APP/Contents/Info.plist" <<'PY'
+import plistlib
+import sys
+
+info = {
+    "CFBundleDevelopmentRegion": "en",
+    "CFBundleExecutable": "MacShotHotkey",
+    "CFBundleIdentifier": "com.macshot.listener",
+    "CFBundleInfoDictionaryVersion": "6.0",
+    "CFBundleName": "MacShot",
+    "CFBundleDisplayName": "MacShot",
+    "CFBundlePackageType": "APPL",
+    "CFBundleShortVersionString": "1.0",
+    "CFBundleVersion": "1",
+    "LSMinimumSystemVersion": "13.0",
+    "LSUIElement": True,
+    "NSHighResolutionCapable": True,
+}
+with open(sys.argv[1], "wb") as handle:
+    plistlib.dump(info, handle)
+PY
+
+# Ad-hoc signing is enough for TCC to treat this as one named app. Re-sign only
+# when the code or bundle changed: a new code hash invalidates the Screen
+# Recording grant, so an unchanged install must keep the old signature.
+if [ "$BUILT" = 1 ] || ! codesign --verify "$APP" 2>/dev/null; then
+    echo "  signing the app bundle..."
+    codesign --force --sign - --identifier com.macshot.listener "$APP"
+fi
+LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+[ -x "$LSREGISTER" ] && "$LSREGISTER" -f "$APP" || true
 
 echo "Writing the LaunchAgent..."
 "$PYTHON" - "$PLIST" "$LISTENER" "$COMMAND" "$OCR" "$PYTHON" <<'PY'
@@ -81,7 +130,14 @@ launchctl kickstart -k "gui/$UID_VALUE/$LABEL" 2>/dev/null || true
 echo
 echo "MacShot global hotkey installed: Control+Shift+4"
 echo "  action  : $MODE_LABEL"
-echo "  listener: $LISTENER"
+echo "  app     : $APP"
 echo "  ocr     : $OCR"
 echo "  launchd : $PLIST"
 echo "  log     : /tmp/macshot-hotkey.log"
+echo
+echo "One-time permission step (needed once per Mac):"
+echo "  System Settings -> Privacy & Security -> Screen & System Audio Recording"
+echo "  click +, choose $APP, switch MacShot on."
+echo
+echo "Then restart the listener so the grant takes effect:"
+echo "  launchctl kickstart -k gui/$UID_VALUE/$LABEL"

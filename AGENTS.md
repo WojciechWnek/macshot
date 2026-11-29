@@ -105,6 +105,27 @@ hotkey launch → (GUI hides) → screencapture -i <cache png>
 
 - `tools/MacShotHotkey.swift` registers Ctrl+Shift+4 with
   `RegisterEventHotKey` and runs the path in `MACSHOT_COMMAND`.
+- The installer builds it into a tiny app bundle, `~/Applications/MacShot.app`
+  (`CFBundleIdentifier com.macshot.listener`, `LSUIElement`), ad-hoc signs it,
+  and registers it with LaunchServices. The LaunchAgent runs the bundle's
+  executable.
+- **Why a bundle:** TCC attributes `screencapture` to the launchd job's main
+  executable. A bare ad-hoc binary is denied by policy without a prompt
+  (`authValue=0, authReason=5`) and cannot be granted in System Settings. Only
+  a signed app with a bundle identifier can hold a Screen Recording grant.
+- Recompiling changes the code hash and invalidates the grant, so the installer
+  only rebuilds when the Swift source is newer than the built binary, and only
+  re-signs when the code or bundle changed.
+- Verify attribution with:
+
+  ```sh
+  /usr/bin/log show --last 5m --style compact \
+    --predicate 'process == "tccd" AND eventMessage CONTAINS "AUTHREQ"' |
+    grep -A1 kTCCServiceScreenCapture
+  ```
+
+  The `AUTHREQ_SUBJECT` should be `com.macshot.listener` and the result
+  `authValue=2` after granting.
 - The installer chooses the action:
   - `./bin/install-hotkey` → `bin/macshot-copy-text` (silent, default)
   - `./bin/install-hotkey --gui` → `bin/macshot` (opens the app window)

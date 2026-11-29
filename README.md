@@ -24,14 +24,34 @@ third-party runtime dependencies or network calls.
 ./bin/install-hotkey
 ```
 
-This compiles two native helpers with the system Swift compiler and installs a
-LaunchAgent:
+This compiles the native helpers with the system Swift compiler and installs:
 
 ```
-~/Library/LaunchAgents/com.macshot.hotkey.plist
-~/Library/Application Support/MacShot/bin/MacShotHotkey
+~/Applications/MacShot.app                        # hotkey listener (LSUIElement)
+~/Library/LaunchAgents/com.macshot.hotkey.plist   # starts it at login
 ~/Library/Application Support/MacShot/bin/MacShotOCR
 ```
+
+### One-time permission
+
+macOS only stores a Screen Recording grant for a real app with a bundle
+identifier. A bare command-line binary is denied by policy without ever
+prompting, which is why the listener ships as `MacShot.app`.
+
+After installing, do this once:
+
+1. **System Settings → Privacy & Security → Screen & System Audio Recording**
+2. Click **+**, choose `~/Applications/MacShot.app` (or the MacShot entry if it
+   is already listed), and switch it **on**.
+3. Restart the listener so it picks up the grant:
+
+   ```sh
+   launchctl kickstart -k gui/$(id -u)/com.macshot.hotkey
+   ```
+
+Re-running `./bin/install-hotkey` does not rebuild unchanged code, so the grant
+survives. It only needs re-granting if the app is rebuilt from changed Swift
+sources.
 
 Then press **Control + Shift + 4** anywhere:
 
@@ -103,10 +123,17 @@ passed).
 
 ## Permissions
 
-If macOS blocks screen capture, enable **System Settings → Privacy & Security →
-Screen Recording** for the app that launches MacShot (usually Terminal or
-iTerm). The window mode detects the common permission error and offers to open
-the settings pane.
+Screen capture needs **System Settings → Privacy & Security → Screen & System
+Audio Recording** enabled for `MacShot.app` (installed in `~/Applications`).
+The installer prints the exact steps; restart the listener afterwards.
+
+The hotkey listener is an app bundle on purpose. TCC attributes the capture to
+the launchd job's main executable, and a bare ad-hoc binary gets
+`authValue=0, authReason=5` — denied by policy with no prompt and nothing
+selectable in System Settings. A bundled, signed app can be granted once.
+
+For the window mode, the permission goes to the app that launches it (Terminal,
+iTerm), not to `MacShot.app`.
 
 ## Troubleshooting
 
