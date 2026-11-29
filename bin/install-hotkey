@@ -1,26 +1,27 @@
 #!/bin/sh
-# Install the global hotkey listener (Control+Shift+4).
+# Install the global text-grab shortcut (Control+Shift+4).
 set -eu
 
 PROJECT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 APP_SUPPORT="$HOME/Library/Application Support/MacShot"
 BIN_DIR="$APP_SUPPORT/bin"
-BINARY="$BIN_DIR/MacShotHotkey"
+LISTENER="$BIN_DIR/MacShotHotkey"
+OCR="$BIN_DIR/MacShotOCR"
 PLIST="$HOME/Library/LaunchAgents/com.macshot.hotkey.plist"
 LABEL="com.macshot.hotkey"
 
-MODE="${1:-silent}"
+MODE="${1:-text}"
 case "$MODE" in
-    --silent|silent|"")
-        CAPTURE="$PROJECT_DIR/bin/macshot-capture"
-        MODE_LABEL="background capture + notification"
+    --text|text|--silent|silent|"")
+        COMMAND="$PROJECT_DIR/bin/macshot-copy-text"
+        MODE_LABEL="silent text grab (copy to clipboard)"
         ;;
     --gui|gui)
-        CAPTURE="$PROJECT_DIR/bin/macshot"
+        COMMAND="$PROJECT_DIR/bin/macshot"
         MODE_LABEL="MacShot window"
         ;;
     *)
-        echo "usage: $0 [--gui|--silent]" >&2
+        echo "usage: $0 [--text|--gui]" >&2
         exit 2
         ;;
 esac
@@ -39,26 +40,28 @@ if [ -z "$SWIFTC" ]; then
 fi
 
 mkdir -p "$BIN_DIR" "$HOME/Library/LaunchAgents"
-chmod +x "$PROJECT_DIR/bin/macshot" "$CAPTURE"
+chmod +x "$PROJECT_DIR/bin/macshot" "$PROJECT_DIR/bin/macshot-copy-text" "$COMMAND"
 
-echo "Compiling the hotkey listener..."
-"$SWIFTC" -O "$PROJECT_DIR/tools/MacShotHotkey.swift" -o "$BINARY"
+echo "Compiling the hotkey listener and the text recognition helper..."
+"$SWIFTC" -O "$PROJECT_DIR/tools/MacShotHotkey.swift" -o "$LISTENER"
+"$SWIFTC" -O "$PROJECT_DIR/tools/MacShotOCR.swift" -o "$OCR"
 
 echo "Writing the LaunchAgent..."
-"$PYTHON" - "$PLIST" "$BINARY" "$CAPTURE" "$PYTHON" <<'PY'
+"$PYTHON" - "$PLIST" "$LISTENER" "$COMMAND" "$OCR" "$PYTHON" <<'PY'
 import plistlib
 import sys
 
-plist_path, binary, capture, python = sys.argv[1:5]
+plist_path, listener, command, ocr, python = sys.argv[1:6]
 payload = {
     "Label": "com.macshot.hotkey",
-    "ProgramArguments": [binary],
+    "ProgramArguments": [listener],
     "RunAtLoad": True,
     "KeepAlive": True,
     "ThrottleInterval": 10,
     "ProcessType": "Interactive",
     "EnvironmentVariables": {
-        "MACSHOT_CAPTURE": capture,
+        "MACSHOT_COMMAND": command,
+        "MACSHOT_OCR": ocr,
         "MACSHOT_PYTHON": python,
         "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
     },
@@ -78,6 +81,7 @@ launchctl kickstart -k "gui/$UID_VALUE/$LABEL" 2>/dev/null || true
 echo
 echo "MacShot global hotkey installed: Control+Shift+4"
 echo "  action  : $MODE_LABEL"
-echo "  listener: $BINARY"
+echo "  listener: $LISTENER"
+echo "  ocr     : $OCR"
 echo "  launchd : $PLIST"
 echo "  log     : /tmp/macshot-hotkey.log"

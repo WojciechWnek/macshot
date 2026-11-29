@@ -1,9 +1,8 @@
-"""Silent capture entry point used by the global hotkey.
+"""Silent text grab used by the global hotkey.
 
-This never opens a window, never posts a notification, and never touches the
-Dock.  It runs the same interactive selection as the GUI and exits.  Problems
-are written to stderr, which the LaunchAgent redirects to
-``/tmp/macshot-hotkey.log``.
+No window, no Dock icon, no notification: select an area, and its text lands
+on the clipboard.  Anything that goes wrong is written to stderr, which the
+LaunchAgent redirects to ``/tmp/macshot-hotkey.log``.
 """
 
 from __future__ import annotations
@@ -12,7 +11,8 @@ import fcntl
 import sys
 from pathlib import Path
 
-from .capture import CaptureCancelled, CaptureError, take_screenshot
+from .capture import CaptureCancelled, CaptureError
+from .textgrab import TextGrabError, grab_text
 
 LOCK_PATH = (
     Path.home() / "Library" / "Application Support" / "MacShot" / "hotkey.lock"
@@ -45,13 +45,14 @@ def main() -> int:
         return 0
 
     try:
-        path = take_screenshot()
+        text = grab_text()
     except CaptureCancelled:
         return 0
-    except CaptureError as exc:
+    except (CaptureError, TextGrabError) as exc:
         message = str(exc)
-        if exc.hint:
-            message = f"{message} {exc.hint}"
+        hint = getattr(exc, "hint", None)
+        if hint:
+            message = f"{message} {hint}"
         _log(message)
         return 1
     except Exception as exc:  # noqa: BLE001 - only logged, never shown
@@ -60,7 +61,10 @@ def main() -> int:
     finally:
         lock.close()
 
-    _log(f"saved {path}")
+    if text:
+        _log(f"copied {len(text)} characters")
+    else:
+        _log("no text found in the selection")
     return 0
 
 

@@ -4,7 +4,7 @@ import Foundation
 // Global hotkey listener for MacShot.
 //
 // It registers Control+Shift+4 system-wide with Carbon's RegisterEventHotKey
-// (no Accessibility permission needed), and runs MACSHOT_CAPTURE when pressed.
+// (no Accessibility permission needed), and runs MACSHOT_COMMAND when pressed.
 //
 // To change the shortcut, edit the two constants below and run
 // bin/install-hotkey again.
@@ -17,10 +17,10 @@ private func log(_ message: String) {
     FileHandle.standardError.write(Data(line.utf8))
 }
 
-private func runCapture() {
+private func runCommand() {
     let environment = ProcessInfo.processInfo.environment
-    guard let path = environment["MACSHOT_CAPTURE"], !path.isEmpty else {
-        log("MACSHOT_CAPTURE is not set")
+    guard let path = environment["MACSHOT_COMMAND"], !path.isEmpty else {
+        log("MACSHOT_COMMAND is not set")
         return
     }
 
@@ -32,7 +32,7 @@ private func runCapture() {
     do {
         try process.run()
     } catch {
-        log("failed to start capture: \(error)")
+        log("failed to start command: \(error)")
     }
 }
 
@@ -42,7 +42,7 @@ private func handleHotKey(
     _ userData: UnsafeMutableRawPointer?
 ) -> OSStatus {
     log("hotkey pressed")
-    runCapture()
+    runCommand()
     return noErr
 }
 

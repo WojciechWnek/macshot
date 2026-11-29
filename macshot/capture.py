@@ -136,7 +136,20 @@ def take_screenshot(now: datetime | None = None) -> Path:
     stem = f"{screenshot_prefix()} {_timestamp(now or datetime.now())}"
     extension = screenshot_extension()
     path = unique_path(directory, stem, f".{extension}")
+    return _capture_to(path, extension)
 
+
+def capture_region_to(path: str | Path) -> Path:
+    """Run the interactive selection and write a PNG to ``path``.
+
+    Used by the text grab, which only needs pixels, not a saved screenshot.
+    """
+    image = Path(path)
+    image.parent.mkdir(parents=True, exist_ok=True)
+    return _capture_to(image, "png")
+
+
+def _capture_to(path: Path, extension: str) -> Path:
     command = [SCREENCAPTURE, "-i"]
     if extension != "png":
         command += ["-t", extension]

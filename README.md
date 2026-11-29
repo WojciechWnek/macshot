@@ -1,199 +1,153 @@
 # MacShot
 
-A tiny macOS app that does the same thing as pressing **⌘⇧4**:
+A tiny macOS text grabber. Select part of the screen, and its text goes
+straight to your clipboard.
 
-- the window disappears and the native selection crosshair appears
+- the native selection crosshair appears (same UI as **⌘⇧4**)
 - drag to select a region
 - press **Space** to switch to window selection
 - press **Esc** to cancel
-- the screenshot is saved to the system screenshot folder with the system
-  filename pattern
+- text is read with Apple's Vision framework and copied with `pbcopy`
 
-There is no custom capture code. MacShot runs the same native service as the
-keyboard shortcut: `screencapture -i`.
+No image is saved, no window appears when using the hotkey, and there are no
+third-party runtime dependencies or network calls.
 
 ## Requirements
 
-- macOS
-- Python 3.11+ with Tkinter
+- macOS 13 or later (for automatic OCR language detection)
+- Python 3.11+
+- Tkinter only if you use the optional window mode
 
-## Run
+## Install the hotkey
+
+```sh
+./bin/install-hotkey
+```
+
+This compiles two native helpers with the system Swift compiler and installs a
+LaunchAgent:
+
+```
+~/Library/LaunchAgents/com.macshot.hotkey.plist
+~/Library/Application Support/MacShot/bin/MacShotHotkey
+~/Library/Application Support/MacShot/bin/MacShotOCR
+```
+
+Then press **Control + Shift + 4** anywhere:
+
+1. select an area (or a window with Space)
+2. the shutter sound plays, the selection disappears, nothing else pops up
+3. the recognized text is on the clipboard — paste it with **⌘V**
+
+If the selection contains no text, the clipboard is left untouched. Cancel with
+**Esc** and nothing is copied.
+
+To use the small window instead of the silent hotkey action:
+
+```sh
+./bin/install-hotkey --gui
+```
+
+To remove the shortcut:
+
+```sh
+./bin/uninstall-hotkey
+```
+
+The listener uses Carbon's `RegisterEventHotKey`, so it does **not** need
+Accessibility permission. Logs go to `/tmp/macshot-hotkey.log`.
+
+## Run the window directly
 
 ```sh
 ./bin/macshot
-```
-
-or:
-
-```sh
+# or
 python3 -m macshot
 ```
 
-Install it as a command:
+On launch, the window hides and starts the selection immediately. When it
+returns, it reports how many characters were copied. Click **Copy text from
+screen** to grab again. Set `AUTO_START = False` in `macshot/gui.py` if you want
+to click the button first.
+
+You can also install it as a command:
 
 ```sh
 python3 -m pip install .
 macshot
 ```
 
-On launch, MacShot immediately starts the selection (like pressing ⌘⇧4). After
-the capture, a small window appears with the saved file name and a **Show last
-screenshot in Finder** button. Press **Take screenshot** to capture again. If
-you cancel, the window returns instead.
-
-To make the app wait for a button click instead of starting immediately, set
-`AUTO_START = False` in `macshot/gui.py`.
-
-## Where files are saved
-
-MacShot follows the same system settings as the keyboard shortcut:
-
-| Setting | Read from | Default |
-| --- | --- | --- |
-| Folder | `com.apple.screencapture location` | `~/Desktop` |
-| Name prefix | `com.apple.screencapture name` | `Screenshot` |
-| File type | `com.apple.screencapture type` | `png` |
-
-Example filename on this Mac:
+## How it works
 
 ```
-Screenshot 2026-11-25 at 12.11.03 PM.png
+Control+Shift+4
+      │
+      ▼
+tools/MacShotHotkey.swift       Carbon global hotkey listener
+      │
+      ▼
+bin/macshot-copy-text           silent launcher
+      │
+      ▼
+macshot/textgrab.py
+      ├── screencapture -i <temp png>   native selection
+      ├── tools/MacShotOCR.swift        Vision text recognition
+      └── pbcopy                        clipboard
 ```
 
-If a file with that name already exists, a counter is added (`… 2.png`).
+The temporary image is deleted immediately after recognition. Capture follows
+the native defaults: shutter sound on (`-x` is not passed), no cursor (`-C` is
+not passed), and window shadows kept (`-o` is not passed).
 
-## Capture behavior
+## Permissions
 
-MacShot deliberately uses the native defaults, so it matches ⌘⇧4:
+If macOS blocks screen capture, enable **System Settings → Privacy & Security →
+Screen Recording** for the app that launches MacShot (usually Terminal or
+iTerm). The window mode detects the common permission error and offers to open
+the settings pane.
 
-- shutter sound is **on** (`-x` is not passed)
-- the mouse cursor is **not** included (`-C` is not passed)
-- window captures include the **shadow** (`-o` is not passed)
-- no delay, no format picker, no extra modes
+## Troubleshooting
 
-The only difference from the keyboard shortcut is that macOS's floating
-thumbnail is a system UI feature and is not reproduced; MacShot shows the
-saved file in its own window instead.
+If the hotkey does nothing:
 
-## Global hotkey: Control+Shift+4
-
-Install it once:
-
-```sh
-./bin/install-hotkey
-```
-
-This compiles a tiny native listener (`tools/MacShotHotkey.swift`) with the
-system Swift compiler and installs a LaunchAgent:
-
-```
-~/Library/LaunchAgents/com.macshot.hotkey.plist
-~/Library/Application Support/MacShot/bin/MacShotHotkey
-```
-
-Pressing **Control+Shift+4** from any app captures straight to the normal
-screenshot folder. No window, no Dock icon, no notification banner — the
-listener just runs the native selection and exits. This is the default mode.
-
-If you'd rather have the MacShot window open with the result:
-
-```sh
-./bin/install-hotkey --gui
-```
-
-The listener uses Carbon's `RegisterEventHotKey`, so it does **not** need
-Accessibility permission. Logs go to `/tmp/macshot-hotkey.log`.
-
-Remove it with:
-
-```sh
-./bin/uninstall-hotkey
-```
-
-### If Control+Shift+4 does nothing
-
-1. `install-hotkey` already registers the shortcut. Remove any manual
-   assignment you added in **System Settings → Keyboard → Keyboard Shortcuts**
-   or in the **Shortcuts** app; two bindings can conflict.
-2. Press the shortcut, then check the log:
+1. Remove any matching assignment in **System Settings → Keyboard → Keyboard
+   Shortcuts** or the **Shortcuts** app; two bindings can conflict.
+2. Watch the log while pressing the key:
 
    ```sh
    tail -f /tmp/macshot-hotkey.log
    ```
 
-   A successful press appends `MacShotHotkey: hotkey pressed`.
+   A working press appends `MacShotHotkey: hotkey pressed`, followed by
+   `MacShot: copied N characters` after a successful grab.
 
-3. If no line appears, reinstall the listener:
+3. Reinstall with `./bin/install-hotkey` if nothing appears.
 
-   ```sh
-   ./bin/install-hotkey
-   ```
-
-   or choose a different key (below).
-
-### Changing the keys
-
-Edit the two constants at the top of `tools/MacShotHotkey.swift`:
-
-```swift
-private let hotKeyModifiers = UInt32(controlKey | shiftKey)
-private let hotKeyKeyCode = UInt32(kVK_ANSI_4)
-```
-
-Useful Carbon modifier constants: `controlKey`, `shiftKey`, `optionKey`,
-`cmdKey`. Key codes: `kVK_ANSI_A` … `kVK_ANSI_Z`, `kVK_ANSI_0` … `kVK_ANSI_9`,
-`kVK_Space`, `kVK_Return`, `kVK_Escape`, `kVK_F1` … `kVK_F20`.
-
-Then reinstall:
-
-```sh
-./bin/install-hotkey
-```
-
-## Permissions
-
-Interactive capture normally works through the system screenshot service. If
-macOS blocks it, enable **System Settings → Privacy & Security → Screen
-Recording** for the app that launches MacShot (usually Terminal or iTerm).
-MacShot detects the common permission error and offers to open the settings
-pane.
-
-## How it works
-
-```
-macshot/gui.py      small Tkinter window, hides during selection
-        │
-        ▼
-macshot/capture.py  reads system screenshot settings, builds the file name
-        │
-        ▼
-/usr/sbin/screencapture -i <file>
-```
-
-The file is written directly to its final path. There is no temp file and no
-image post-processing.
+To change the keys, edit `hotKeyModifiers` and `hotKeyKeyCode` in
+`tools/MacShotHotkey.swift`, then rerun `./bin/install-hotkey`.
 
 ## Project layout
 
 ```
 macshot/
-├── __main__.py   # python -m macshot
-├── capture.py    # native capture, save location, naming
-├── gui.py        # Tkinter launcher window
-└── headless.py   # silent capture used by the global hotkey
+├── __main__.py     # python -m macshot
+├── capture.py      # native screencapture, cancel/error mapping
+├── textgrab.py     # capture → Vision OCR → clipboard
+├── textcopy.py     # silent entry point for the hotkey
+└── gui.py          # optional Tkinter window
 tools/
-└── MacShotHotkey.swift   # Carbon global hotkey listener
+├── MacShotHotkey.swift   # Carbon global hotkey listener
+└── MacShotOCR.swift      # Vision text recognition
 bin/
-├── macshot               # run the GUI without installing
-├── macshot-capture       # silent capture for the hotkey
+├── macshot               # run the window
+├── macshot-copy-text     # silent hotkey action
 ├── install-hotkey        # compile + install the LaunchAgent
-└── uninstall-hotkey      # remove the listener
+└── uninstall-hotkey      # remove it
 ```
 
 ## Tests
 
-Per request, the automated test suite was removed and there is currently no
-testing setup.
+Per request, there is no automated test suite.
 
 ## License
 
