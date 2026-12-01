@@ -99,11 +99,20 @@ hotkey launch → (GUI hides) → screencapture -i <cache png>
 
 - `tools/MacShotOCR.swift` takes one image path and prints recognized lines to
   stdout. It uses `VNRecognizeTextRequest` with `.accurate` recognition,
-  language correction, and `automaticallyDetectsLanguage` on macOS 13+.
-- Observations are grouped into visual rows (vertical overlap above half the
-  shorter box, measured against the row's first box). Rows run top-to-bottom,
-  and each is joined left-to-right with a space, or a tab when the gap is wider
-  than 1.5 line heights.
+  `automaticallyDetectsLanguage` on macOS 13+, and language correction **off**
+  because it rewrites code.
+- Output must keep the layout in the screenshot (requested so code such as
+  Python pastes with its indentation). Observations are grouped into visual rows
+  (vertical overlap above half the shorter box, measured against the row's first
+  box), then laid out on a character grid using word boxes:
+  - indentation is relative to the leftmost text in the selection;
+  - separately detected pieces on a row are spaced by position, using spaces,
+    never tabs;
+  - extra spaces between words inside a piece are added only when the text looks
+    fixed-width (`fixedWidthLimit`, an empirical threshold);
+  - larger vertical steps become blank lines.
+- Cyrillic/Greek lookalikes are mapped to Latin only in words that also contain
+  ASCII letters. Do not add other rewriting of the recognized characters.
 - `pbcopy` is run with `LC_CTYPE=UTF-8` so it does not depend on the launchd
   environment's locale.
 - `MACSHOT_OCR` overrides the helper path; otherwise use
