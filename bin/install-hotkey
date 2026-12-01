@@ -14,6 +14,10 @@ APP="$HOME/Applications/MacShot.app"
 LISTENER="$APP/Contents/MacOS/MacShotHotkey"
 OCR="$BIN_DIR/MacShotOCR"
 PLIST="$HOME/Library/LaunchAgents/com.macshot.hotkey.plist"
+LOG="$HOME/Library/Logs/MacShot.log"
+# Source hashes of the installed binaries. Kept outside the app bundle so that
+# writing them never disturbs its signature.
+HASH_DIR="$APP_SUPPORT/build"
 LABEL="com.macshot.hotkey"
 
 MODE="${1:-text}"
@@ -39,28 +43,51 @@ if [ -z "$PYTHON" ]; then
     echo "error: python3 was not found" >&2
     exit 1
 fi
+if ! "$PYTHON" -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
+    echo "error: MacShot needs Python 3.11 or later; $PYTHON is older" >&2
+    exit 1
+fi
+if [ "$COMMAND" = "$PROJECT_DIR/bin/macshot" ] && ! "$PYTHON" -c 'import tkinter' 2>/dev/null; then
+    echo "error: --gui needs Tkinter, which $PYTHON does not provide" >&2
+    exit 1
+fi
 if [ -z "$SWIFTC" ]; then
     echo "error: swiftc was not found. Install the Xcode Command Line Tools:" >&2
     echo "  xcode-select --install" >&2
     exit 1
 fi
 
-mkdir -p "$BIN_DIR" "$APP/Contents/MacOS" "$HOME/Library/LaunchAgents"
+mkdir -p "$BIN_DIR" "$HASH_DIR" "$APP/Contents/MacOS" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
 chmod +x "$PROJECT_DIR/bin/macshot" "$PROJECT_DIR/bin/macshot-copy-text" "$COMMAND"
 
 # A bare copy from an older install would keep its own (unusable) TCC entry.
 rm -f "$BIN_DIR/MacShotHotkey"
 
+source_hash() {
+    shasum -a 256 < "$1" | cut -d ' ' -f 1
+}
+
+# needs_build SOURCE BINARY HASH_FILE: true unless BINARY was built from SOURCE
+# as it is now. Contents are compared, so a new modification time alone (after a
+# git checkout, say) does not trigger a rebuild.
+needs_build() {
+    [ ! -f "$2" ] || [ ! -f "$3" ] || [ "$(cat "$3")" != "$(source_hash "$1")" ]
+}
+
 echo "Preparing the app bundle..."
 BUILT=0
-if [ ! -f "$LISTENER" ] || [ "$PROJECT_DIR/tools/MacShotHotkey.swift" -nt "$LISTENER" ]; then
+LISTENER_SOURCE="$PROJECT_DIR/tools/MacShotHotkey.swift"
+OCR_SOURCE="$PROJECT_DIR/tools/MacShotOCR.swift"
+if needs_build "$LISTENER_SOURCE" "$LISTENER" "$HASH_DIR/MacShotHotkey.sha256"; then
     echo "  compiling the hotkey listener..."
-    "$SWIFTC" -O "$PROJECT_DIR/tools/MacShotHotkey.swift" -o "$LISTENER"
+    "$SWIFTC" -O "$LISTENER_SOURCE" -o "$LISTENER"
+    source_hash "$LISTENER_SOURCE" > "$HASH_DIR/MacShotHotkey.sha256"
     BUILT=1
 fi
-if [ ! -f "$OCR" ] || [ "$PROJECT_DIR/tools/MacShotOCR.swift" -nt "$OCR" ]; then
+if needs_build "$OCR_SOURCE" "$OCR" "$HASH_DIR/MacShotOCR.sha256"; then
     echo "  compiling the text recognition helper..."
-    "$SWIFTC" -O "$PROJECT_DIR/tools/MacShotOCR.swift" -o "$OCR"
+    "$SWIFTC" -O "$OCR_SOURCE" -o "$OCR"
+    source_hash "$OCR_SOURCE" > "$HASH_DIR/MacShotOCR.sha256"
 fi
 
 "$PYTHON" - "$APP/Contents/Info.plist" <<'PY'
@@ -96,11 +123,11 @@ LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchS
 [ -x "$LSREGISTER" ] && "$LSREGISTER" -f "$APP" || true
 
 echo "Writing the LaunchAgent..."
-"$PYTHON" - "$PLIST" "$LISTENER" "$COMMAND" "$OCR" "$PYTHON" <<'PY'
+"$PYTHON" - "$PLIST" "$LISTENER" "$COMMAND" "$OCR" "$PYTHON" "$LOG" <<'PY'
 import plistlib
 import sys
 
-plist_path, listener, command, ocr, python = sys.argv[1:6]
+plist_path, listener, command, ocr, python, log = sys.argv[1:7]
 payload = {
     "Label": "com.macshot.hotkey",
     "ProgramArguments": [listener],
@@ -114,8 +141,8 @@ payload = {
         "MACSHOT_PYTHON": python,
         "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
     },
-    "StandardOutPath": "/tmp/macshot-hotkey.log",
-    "StandardErrorPath": "/tmp/macshot-hotkey.log",
+    "StandardOutPath": log,
+    "StandardErrorPath": log,
 }
 with open(plist_path, "wb") as handle:
     plistlib.dump(payload, handle)
@@ -123,9 +150,28 @@ PY
 
 UID_VALUE=$(id -u)
 launchctl bootout "gui/$UID_VALUE/$LABEL" 2>/dev/null || true
-launchctl bootstrap "gui/$UID_VALUE" "$PLIST" 2>/dev/null || launchctl load -w "$PLIST"
+# Remember where the log ends, so that only this start is checked below.
+touch "$LOG"
+LOG_LINES=$(($(wc -l < "$LOG")))
+# A disabled agent cannot be bootstrapped, so enable it first.
 launchctl enable "gui/$UID_VALUE/$LABEL" 2>/dev/null || true
-launchctl kickstart -k "gui/$UID_VALUE/$LABEL" 2>/dev/null || true
+launchctl bootstrap "gui/$UID_VALUE" "$PLIST" 2>/dev/null || launchctl load -w "$PLIST"
+launchctl kickstart "gui/$UID_VALUE/$LABEL" 2>/dev/null || true
+
+new_log_lines() {
+    tail -n "+$((LOG_LINES + 1))" "$LOG"
+}
+
+ATTEMPTS=0
+until new_log_lines | grep -q "registered Control+Shift+4"; do
+    ATTEMPTS=$((ATTEMPTS + 1))
+    if [ "$ATTEMPTS" -ge 15 ]; then
+        echo "error: the listener did not register the hotkey. From $LOG:" >&2
+        new_log_lines >&2
+        exit 1
+    fi
+    sleep 1
+done
 
 echo
 echo "MacShot global hotkey installed: Control+Shift+4"
@@ -133,11 +179,13 @@ echo "  action  : $MODE_LABEL"
 echo "  app     : $APP"
 echo "  ocr     : $OCR"
 echo "  launchd : $PLIST"
-echo "  log     : /tmp/macshot-hotkey.log"
+echo "  log     : $LOG"
 echo
 echo "One-time permission step (needed once per Mac):"
 echo "  System Settings -> Privacy & Security -> Screen & System Audio Recording"
-echo "  click +, choose $APP, switch MacShot on."
+echo "  switch MacShot on (if it is not listed, click + and choose $APP)."
+echo "  If a rebuilt app cannot be switched on, reset the old grant and add it again:"
+echo "  tccutil reset ScreenCapture com.macshot.listener"
 echo
 echo "Then restart the listener so the grant takes effect:"
 echo "  launchctl kickstart -k gui/$UID_VALUE/$LABEL"

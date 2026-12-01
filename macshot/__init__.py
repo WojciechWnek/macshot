@@ -1,8 +1,8 @@
-"""MacShot - a macOS screenshot app that behaves like Cmd+Shift+4.
+"""MacShot - copy the text in a selected area of the screen.
 
-It uses the native ``screencapture -i`` selection UI and saves to the system
-screenshot folder.  See ``README.md`` for usage and ``AGENTS.md`` for the
-architecture notes.
+It uses the native ``screencapture -i`` selection UI, Apple's Vision framework
+and ``pbcopy``.  No image is saved.  See ``README.md`` for usage and
+``AGENTS.md`` for the architecture notes.
 """
 
 __version__ = "0.5.0"

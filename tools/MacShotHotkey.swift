@@ -1,4 +1,5 @@
 import Carbon
+import CoreGraphics
 import Foundation
 
 // Global hotkey listener for MacShot.
@@ -13,7 +14,10 @@ private let hotKeyModifiers = UInt32(controlKey | shiftKey)
 private let hotKeyKeyCode = UInt32(kVK_ANSI_4) // 4 on a US keyboard
 
 private func log(_ message: String) {
-    let line = "MacShotHotkey: \(message)\n"
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+    let line = "\(formatter.string(from: Date())) MacShotHotkey: \(message)\n"
     FileHandle.standardError.write(Data(line.utf8))
 }
 
@@ -84,6 +88,20 @@ private func installHotKey() -> Bool {
     return true
 }
 
+// screencapture runs on this app's Screen Recording grant. Report its state,
+// and ask for it when missing so macOS can offer MacShot in System Settings.
+// The hotkey stays registered either way.
+private func checkScreenRecordingAccess() {
+    if CGPreflightScreenCaptureAccess() {
+        log("Screen Recording: granted")
+        return
+    }
+    log("Screen Recording: not granted. Enable MacShot in System Settings -> "
+        + "Privacy & Security -> Screen & System Audio Recording, "
+        + "then restart the listener.")
+    _ = CGRequestScreenCaptureAccess()
+}
+
 // Carbon's application event loop is marked 32-bit-only in the public headers,
 // but the symbol is still exported on 64-bit and is used by tools such as
 // SketchyBar. RunCurrentEventLoop does not dispatch application-target hotkey
@@ -96,4 +114,5 @@ if !installHotKey() {
 }
 
 log("registered Control+Shift+4")
+checkScreenRecordingAccess()
 runApplicationEventLoop()

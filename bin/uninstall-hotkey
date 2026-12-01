@@ -5,13 +5,19 @@ set -eu
 LABEL="com.macshot.hotkey"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 APP="$HOME/Applications/MacShot.app"
-BIN_DIR="$HOME/Library/Application Support/MacShot/bin"
+APP_SUPPORT="$HOME/Library/Application Support/MacShot"
+BIN_DIR="$APP_SUPPORT/bin"
+LOG="$HOME/Library/Logs/MacShot.log"
 UID_VALUE=$(id -u)
 
 launchctl bootout "gui/$UID_VALUE/$LABEL" 2>/dev/null || true
 launchctl unload -w "$PLIST" 2>/dev/null || true
 
 rm -rf "$APP"
-rm -f "$PLIST" "$BIN_DIR/MacShotHotkey" "$BIN_DIR/MacShotOCR" /tmp/macshot-hotkey.log
+rm -f "$PLIST" "$BIN_DIR/MacShotHotkey" "$BIN_DIR/MacShotOCR" "$LOG" /tmp/macshot-hotkey.log
+# Remove only the files MacShot creates, then any directory left empty.
+rm -f "$APP_SUPPORT/build/MacShotHotkey.sha256" "$APP_SUPPORT/build/MacShotOCR.sha256"
+rm -f "$APP_SUPPORT/cache/"selection-*.png "$APP_SUPPORT/hotkey.lock"
+rmdir "$APP_SUPPORT/build" "$APP_SUPPORT/cache" "$BIN_DIR" "$APP_SUPPORT" 2>/dev/null || true
 echo "MacShot global hotkey removed."
 echo "If MacShot is still listed in Screen & System Audio Recording, remove it there too."

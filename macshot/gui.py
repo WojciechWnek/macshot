@@ -7,7 +7,7 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 from . import capture
-from .textgrab import TextGrabError, grab_text
+from .textgrab import CaptureBusy, TextGrabError, grab_text
 
 #: Start the selection immediately on launch, like pressing the hotkey.
 #: Set to False if you prefer to click the button first.
@@ -84,6 +84,8 @@ class MacShotApp:
             text = grab_text()
         except capture.CaptureCancelled:
             self.root.after(0, self._cancelled)
+        except CaptureBusy:
+            self.root.after(0, self._already_open)
         except (capture.CaptureError, TextGrabError) as exc:
             self.root.after(0, self._failed, exc)
         except Exception as exc:  # noqa: BLE001 - surfaced to the user
@@ -113,6 +115,10 @@ class MacShotApp:
         self._restore_window()
         self.status_var.set("Cancelled.")
 
+    def _already_open(self) -> None:
+        self._restore_window()
+        self.status_var.set("A selection is already open.")
+
     def _failed(self, exc: Exception) -> None:
         self._restore_window()
         self.status_var.set("Could not read the text on screen.")
@@ -121,12 +127,13 @@ class MacShotApp:
         hint = getattr(exc, "hint", None)
         if hint:
             message = f"{message}\n\n{hint}"
-            if "Screen Recording" in hint and messagebox.askyesno(
-                "Screen Recording permission",
-                message + "\n\nOpen System Settings now?",
-                parent=self.root,
-            ):
-                capture.open_screen_recording_settings()
+            if "Audio Recording" in hint:
+                if messagebox.askyesno(
+                    "Screen Recording permission",
+                    message + "\n\nOpen System Settings now?",
+                    parent=self.root,
+                ):
+                    capture.open_screen_recording_settings()
                 return
         messagebox.showerror("MacShot", message, parent=self.root)
 
