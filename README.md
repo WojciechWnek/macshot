@@ -68,9 +68,18 @@ Then press **Control + Shift + 4** anywhere:
 2. the shutter sound plays and the selection disappears
 3. the recognized text is on the clipboard — paste it with **⌘V**
 
-Text on the same visual row stays on one line. Widely spaced pieces are
-separated by a tab, so simple tables paste into spreadsheet columns. This also
-merges side-by-side columns of prose row by row, and indentation is not kept.
+The copied text keeps the layout on screen: indentation, blank lines and aligned
+columns are rebuilt with spaces, so code such as Python pastes indented. Keep in
+mind:
+
+- Indentation is measured from the leftmost text you select.
+- Extra spaces inside a line are rebuilt reliably only for fixed-width fonts.
+  Very short selections may be treated as ordinary text.
+- Recognition can still misread characters, especially underscores (`__init__`),
+  runs of quotes (`"""`), braces and arrows, or in small text. Check pasted code
+  before running it. Zooming in before grabbing helps.
+- Columns are separated by spaces, not tabs, and side-by-side columns of prose
+  merge row by row.
 
 Success is silent. If the grab fails, or the selection contains no text, MacShot
 plays an error sound and posts a notification (macOS notification settings may
