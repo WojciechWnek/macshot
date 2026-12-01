@@ -24,25 +24,60 @@ third-party runtime dependencies or network calls.
 ./bin/install-hotkey
 ```
 
-This compiles two native helpers with the system Swift compiler and installs a
-LaunchAgent:
+This compiles the native helpers with the system Swift compiler and installs:
 
 ```
-~/Library/LaunchAgents/com.macshot.hotkey.plist
-~/Library/Application Support/MacShot/bin/MacShotHotkey
+~/Applications/MacShot.app                        # hotkey listener (LSUIElement)
+~/Library/LaunchAgents/com.macshot.hotkey.plist   # starts it at login
 ~/Library/Application Support/MacShot/bin/MacShotOCR
 ```
+
+The LaunchAgent stores the paths of this checkout and of `python3`. Run the
+installer again after moving the project or upgrading Python.
+
+### One-time permission
+
+macOS only stores a Screen Recording grant for a real app with a bundle
+identifier. A bare command-line binary is denied by policy without ever
+prompting, which is why the listener ships as `MacShot.app`.
+
+At startup the listener writes the current state to the log
+(`Screen Recording: granted` or `not granted`), and asks macOS for access when
+it is missing.
+
+After installing, do this once:
+
+1. **System Settings → Privacy & Security → Screen & System Audio Recording**
+2. Click **+**, choose `~/Applications/MacShot.app` (or the MacShot entry if it
+   is already listed), and switch it **on**.
+3. Restart the listener so it picks up the grant:
+
+   ```sh
+   launchctl kickstart -k gui/$(id -u)/com.macshot.hotkey
+   ```
+
+Re-running `./bin/install-hotkey` does not rebuild unchanged code (it compares
+source contents), so the grant survives. It only needs re-granting if the
+listener is rebuilt from changed Swift sources. If the rebuilt app cannot be
+switched on, run `tccutil reset ScreenCapture com.macshot.listener` and add it
+again.
 
 Then press **Control + Shift + 4** anywhere:
 
 1. select an area (or a window with Space)
-2. the shutter sound plays, the selection disappears, nothing else pops up
+2. the shutter sound plays and the selection disappears
 3. the recognized text is on the clipboard — paste it with **⌘V**
 
-If the selection contains no text, the clipboard is left untouched. Cancel with
-**Esc** and nothing is copied.
+Text on the same visual row stays on one line. Widely spaced pieces are
+separated by a tab, so simple tables paste into spreadsheet columns. This also
+merges side-by-side columns of prose row by row, and indentation is not kept.
 
-To use the small window instead of the silent hotkey action:
+Success is silent. If the grab fails, or the selection contains no text, MacShot
+plays an error sound and posts a notification (macOS notification settings may
+hide it). The clipboard is left untouched when there is no text. Cancel with
+**Esc** and nothing is copied or reported. Only one grab can run at a time.
+
+To use the small window instead of the windowless hotkey action:
 
 ```sh
 ./bin/install-hotkey --gui
@@ -55,7 +90,7 @@ To remove the shortcut:
 ```
 
 The listener uses Carbon's `RegisterEventHotKey`, so it does **not** need
-Accessibility permission. Logs go to `/tmp/macshot-hotkey.log`.
+Accessibility permission. Logs go to `~/Library/Logs/MacShot.log`.
 
 ## Run the window directly
 
@@ -86,7 +121,7 @@ Control+Shift+4
 tools/MacShotHotkey.swift       Carbon global hotkey listener
       │
       ▼
-bin/macshot-copy-text           silent launcher
+bin/macshot-copy-text           windowless launcher
       │
       ▼
 macshot/textgrab.py
@@ -103,10 +138,17 @@ passed).
 
 ## Permissions
 
-If macOS blocks screen capture, enable **System Settings → Privacy & Security →
-Screen Recording** for the app that launches MacShot (usually Terminal or
-iTerm). The window mode detects the common permission error and offers to open
-the settings pane.
+Screen capture needs **System Settings → Privacy & Security → Screen & System
+Audio Recording** enabled for `MacShot.app` (installed in `~/Applications`).
+The installer prints the exact steps; restart the listener afterwards.
+
+The hotkey listener is an app bundle on purpose. TCC attributes the capture to
+the launchd job's main executable, and a bare ad-hoc binary gets
+`authValue=0, authReason=5` — denied by policy with no prompt and nothing
+selectable in System Settings. A bundled, signed app can be granted once.
+
+For the window mode, the permission goes to the app that launches it (Terminal,
+iTerm), not to `MacShot.app`.
 
 ## Troubleshooting
 
@@ -117,7 +159,7 @@ If the hotkey does nothing:
 2. Watch the log while pressing the key:
 
    ```sh
-   tail -f /tmp/macshot-hotkey.log
+   tail -f ~/Library/Logs/MacShot.log
    ```
 
    A working press appends `MacShotHotkey: hotkey pressed`, followed by
@@ -135,14 +177,14 @@ macshot/
 ├── __main__.py     # python -m macshot
 ├── capture.py      # native screencapture, cancel/error mapping
 ├── textgrab.py     # capture → Vision OCR → clipboard
-├── textcopy.py     # silent entry point for the hotkey
+├── textcopy.py     # hotkey entry point, alerts on problems
 └── gui.py          # optional Tkinter window
 tools/
 ├── MacShotHotkey.swift   # Carbon global hotkey listener
 └── MacShotOCR.swift      # Vision text recognition
 bin/
 ├── macshot               # run the window
-├── macshot-copy-text     # silent hotkey action
+├── macshot-copy-text     # windowless hotkey action
 ├── install-hotkey        # compile + install the LaunchAgent
 └── uninstall-hotkey      # remove it
 ```

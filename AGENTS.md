@@ -19,7 +19,9 @@ Do not change these without an explicit request:
 1. **Interactive selection only.** Drag a region, Space toggles window mode,
    Esc cancels. This is `screencapture -i`.
 2. **Clipboard is the output.** Recognized text goes to the pasteboard; no
-   screenshot file is kept. Cancel or no text → clipboard untouched.
+   screenshot file is kept. Cancel or no text → clipboard untouched. In hotkey
+   mode success and cancel are silent; a failure or no text plays an error sound
+   and posts a notification.
 3. **Native defaults.** Sound on, cursor excluded, window shadow included.
    That means: do **not** pass `-x`, `-C`, or `-o`.
 4. **Window hides during selection**, then reappears with a short result
@@ -29,7 +31,7 @@ Do not change these without an explicit request:
 6. **Global hotkey: Control+Shift+4.** A LaunchAgent runs
    `tools/MacShotHotkey.swift`, which registers the shortcut with Carbon and
    executes `MACSHOT_COMMAND`. By default that is `bin/macshot-copy-text`
-   (silent, no window). Install with `--gui` to run `bin/macshot` instead.
+   (no window). Install with `--gui` to run `bin/macshot` instead.
 
 ## Golden rules
 
@@ -50,8 +52,8 @@ Do not change these without an explicit request:
 | File | Responsibility |
 | --- | --- |
 | `macshot/capture.py` | `screencapture -i`, temp-path capture, cancel/error mapping |
-| `macshot/textgrab.py` | Temp image, Vision OCR helper, `pbcopy`, `grab_text()` |
-| `macshot/textcopy.py` | Silent hotkey entry point; lock; errors to stderr |
+| `macshot/textgrab.py` | Grab lock, temp image, Vision OCR helper, `pbcopy`, `grab_text()` |
+| `macshot/textcopy.py` | Hotkey entry point; alerts; timestamped log to stderr |
 | `macshot/gui.py` | Tkinter window, auto-start, worker thread, result/error UI |
 | `macshot/__main__.py` | `python -m macshot` entry point |
 | `tools/MacShotHotkey.swift` | Carbon `RegisterEventHotKey`; Ctrl+Shift+4 → `MACSHOT_COMMAND` |
@@ -66,7 +68,7 @@ Flow:
 hotkey launch → (GUI hides) → screencapture -i <cache png>
        → Vision OCR → pbcopy → cache png deleted
        → Esc: no clipboard change
-       → error: log (silent path) or message box (GUI path)
+       → error: log + alert (hotkey path) or message box (GUI path)
 ```
 
 ## Native contract: `screencapture -i`
@@ -83,20 +85,27 @@ hotkey launch → (GUI hides) → screencapture -i <cache png>
   non-zero size.
 - Cancelling leaves no file. Remove a zero-byte file if one appears, then raise
   `CaptureCancelled`.
-- If stderr mentions permissions/screen recording, raise `CaptureError` with the
-  System Settings hint. Only treat `not authorized`, `screen recording`,
-  `permission`, `declined`, `denied` as TCC. `could not create image` and
-  `cannot write` are ordinary write failures — keep the raw stderr visible
-  instead of blaming Screen Recording.
-- Two interactive captures cannot run simultaneously; the GUI's `busy` flag and
-  the headless `flock` prevent that.
+- If stderr reports a privacy refusal, raise `CaptureError` with the System
+  Settings hint. Only treat `not authorized`, `screen recording` and `declined`
+  as TCC. `permission denied`, `could not create image` and `cannot write` are
+  not proof of a TCC denial — report them as failures without blaming Screen
+  Recording. Always keep the raw stderr visible.
+- Two interactive captures cannot run simultaneously. `grab_text()` holds a
+  `flock` on `~/Library/Application Support/MacShot/hotkey.lock` for both the
+  hotkey and the window, and raises `CaptureBusy` when it is taken. This also
+  keeps one run from deleting another's scratch image.
 
 ## Vision OCR
 
 - `tools/MacShotOCR.swift` takes one image path and prints recognized lines to
   stdout. It uses `VNRecognizeTextRequest` with `.accurate` recognition,
   language correction, and `automaticallyDetectsLanguage` on macOS 13+.
-- Results are sorted top-to-bottom, then left-to-right.
+- Observations are grouped into visual rows (vertical overlap above half the
+  shorter box, measured against the row's first box). Rows run top-to-bottom,
+  and each is joined left-to-right with a space, or a tab when the gap is wider
+  than 1.5 line heights.
+- `pbcopy` is run with `LC_CTYPE=UTF-8` so it does not depend on the launchd
+  environment's locale.
 - `MACSHOT_OCR` overrides the helper path; otherwise use
   `~/Library/Application Support/MacShot/bin/MacShotOCR`.
 - Empty output means no text; do not overwrite the clipboard in that case.
@@ -105,8 +114,33 @@ hotkey launch → (GUI hides) → screencapture -i <cache png>
 
 - `tools/MacShotHotkey.swift` registers Ctrl+Shift+4 with
   `RegisterEventHotKey` and runs the path in `MACSHOT_COMMAND`.
+- The installer builds it into a tiny app bundle, `~/Applications/MacShot.app`
+  (`CFBundleIdentifier com.macshot.listener`, `LSUIElement`), ad-hoc signs it,
+  and registers it with LaunchServices. The LaunchAgent runs the bundle's
+  executable.
+- **Why a bundle:** TCC attributes `screencapture` to the launchd job's main
+  executable. A bare ad-hoc binary is denied by policy without a prompt
+  (`authValue=0, authReason=5`) and cannot be granted in System Settings. Only
+  a signed app with a bundle identifier can hold a Screen Recording grant.
+- Recompiling changes the code hash and invalidates the grant, so the installer
+  only rebuilds when a Swift source's SHA-256 differs from the one stored in
+  `~/Library/Application Support/MacShot/build/`, and only re-signs when the
+  code or bundle changed.
+- At startup the listener logs `CGPreflightScreenCaptureAccess()` and calls
+  `CGRequestScreenCaptureAccess()` when access is missing. The hotkey is
+  registered either way.
+- Verify attribution with:
+
+  ```sh
+  /usr/bin/log show --last 5m --style compact \
+    --predicate 'process == "tccd" AND eventMessage CONTAINS "AUTHREQ"' |
+    grep -A1 kTCCServiceScreenCapture
+  ```
+
+  The `AUTHREQ_SUBJECT` should be `com.macshot.listener` and the result
+  `authValue=2` after granting.
 - The installer chooses the action:
-  - `./bin/install-hotkey` → `bin/macshot-copy-text` (silent, default)
+  - `./bin/install-hotkey` → `bin/macshot-copy-text` (no window, default)
   - `./bin/install-hotkey --gui` → `bin/macshot` (opens the app window)
 - Carbon hotkeys do **not** require Accessibility permission. Do not replace
   this with a `CGEventTap` (which does) unless explicitly asked.
@@ -117,14 +151,14 @@ hotkey launch → (GUI hides) → screencapture -i <cache png>
 - The listener must run in the user's Aqua session. The installer bootstraps it
   into `gui/<uid>` from a LaunchAgent, so it starts at login.
 - `KeepAlive` is on. If the shortcut is already taken,
-  `RegisterEventHotKey` fails and the log at `/tmp/macshot-hotkey.log` shows it;
+  `RegisterEventHotKey` fails and the log at `~/Library/Logs/MacShot.log` shows it;
   launchd retries every `ThrottleInterval` seconds.
 - The listener executes the command directly (no shell). The shim uses
   `MACSHOT_PYTHON` because launchd's `PATH` does not include Homebrew or
   python.org installs.
-- `macshot/textcopy.py` holds a `flock` on
-  `~/Library/Application Support/MacShot/hotkey.lock` so rapid presses cannot
-  open two selection UIs.
+- Rapid presses cannot open two selection UIs: see the grab lock above.
+- Alerts use `osascript` and `afplay` with argv lists. The notification text is
+  passed to `on run argv`, never inserted into the script.
 - Changing the key means editing `hotKeyModifiers` / `hotKeyKeyCode` in the
   Swift file and rerunning `bin/install-hotkey`.
 
@@ -148,12 +182,11 @@ macshot
 ## Code conventions
 
 - Python 3.11+, `from __future__ import annotations`, type hints.
-- Keep `capture.py` side-effect free until a capture call; the helpers
-  (`_read_default`, `_timestamp`, …) should stay easy to reason about.
+- Keep `capture.py` side-effect free until a capture call.
 - GUI work runs in a worker thread; marshal back to the UI with
   `root.after(0, ...)`.
-- Errors: `CaptureCancelled` (Esc), `CaptureError` (capture failure, optional
-  `hint`), `TextGrabError` (OCR/clipboard failure, optional `hint`).
+- Errors: `CaptureCancelled` (Esc), `CaptureBusy` (a grab is already running),
+  `CaptureError` (capture failure, optional `hint`), `TextGrabError` (OCR/clipboard failure, optional `hint`).
 - Keep user-facing text short and actionable. Mention the exact System
   Settings path when permissions are involved.
 
